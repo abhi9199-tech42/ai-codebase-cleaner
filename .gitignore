@@ -1,0 +1,42 @@
+# Secrets and environment
+backend/secrets/
+backend/.env
+frontend/.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.env
+.venv
+.pytest_cache/
+*.db
+sqlite/
+
+# gVisor / binaries
+backend/bin/
+backend/data/
+
+# Node
+node_modules/
+.next/
+*.tsbuildinfo
+
+# OS
+.DS_Store
+Thumbs.db
+os
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Build/dist
+dist/
+build/
+*.egg-info/

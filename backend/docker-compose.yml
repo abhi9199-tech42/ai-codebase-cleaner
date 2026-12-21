@@ -1,0 +1,51 @@
+services:
+  backend:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file: .env
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./data:/app/data
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: ai_cleaner
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: ai_codebase_cleaner
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    secrets:
+      - postgres_password
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "/run/secrets/redis_password", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    secrets:
+      - redis_password
+
+  worker:
+    build: .
+    env_file: .env
+    depends_on:
+      - postgres
+      - redis
+    command: celery -A app.tasks.analysis_tasks worker --loglevel=info
+    volumes:
+      - ./data:/app/data
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
+  redis_password:
+    file: ./secrets/redis_password.txt
+
+volumes:
+  postgres_data:

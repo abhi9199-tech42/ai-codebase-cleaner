@@ -1,0 +1,23 @@
+# AI Codebase Cleaner — Backend
+# MVP language: Python (FastAPI). Backend framework: FastAPI.
+# See PRD.md Section 19 & BUILD_PLAN.md Section 4.
+
+fastapi>=0.100.0
+uvicorn[standard]>=0.20.0
+sqlalchemy>=2.0.0
+alembic>=1.13.0
+psycopg[binary]>=3.1.0
+redis>=5.0.0
+celery>=5.3.0
+pydantic-settings>=2.1.0
+python-multipart>=0.0.6
+GitPython>=3.1.0
+# Optional code-intelligence parsers (graceful fallback to pure Python AST if unavailable).
+# Note: tree-sitter / tree-sitter-languages wheels are not yet published for Python 3.14;
+# the parser uses the stdlib `ast` module as the authoritative parser.
+# radon>=6.0.0   # cyclomatic complexity (optional)
+# tree-sitter-languages>=0.1.0  # optional, not yet on PyPI for 3.14
+python-dotenv>=1.0.0
+# Test/dev: Starlette TestClient (used for integration tests) depends on httpx.
+httpx>=0.27.0
+pytest>=8.0.0

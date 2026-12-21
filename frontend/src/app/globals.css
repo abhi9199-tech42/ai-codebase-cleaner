@@ -1,0 +1,166 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #010102;
+    color: #f7f8f8;
+    font-family: 'Inter', system-ui, sans-serif;
+    overflow-x: hidden;
+    margin: 0;
+  }
+}
+
+@layer components {
+  /* Linear Design System - Button */
+  .btn-primary {
+    background-color: #5e6ad2;
+    color: #ffffff;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    border: none;
+    cursor: pointer;
+    transition: background-color 0.2s;
+  }
+  .btn-primary:hover {
+    background-color: #828fff;
+  }
+  .btn-primary:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px #5e69d1;
+  }
+
+  .btn-secondary {
+    background-color: #0f1011;
+    color: #f7f8f8;
+    border: 1px solid #23252a;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.2s;
+  }
+  .btn-secondary:hover {
+    background-color: #141516;
+  }
+
+  .btn-tertiary {
+    background-color: transparent;
+    color: #f7f8f8;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.2s;
+  }
+  .btn-tertiary:hover {
+    background-color: #141516;
+  }
+
+  .btn-sm { padding: 6px 10px; font-size: 12px; }
+  .btn-md { padding: 8px 14px; font-size: 14px; }
+  .btn-lg { padding: 10px 16px; font-size: 16px; }
+
+  /* Linear Design System - Card */
+  .card {
+    background-color: #0f1011;
+    border: 1px solid #23252a;
+    border-radius: 12px;
+    padding: 24px;
+    transition: all 0.2s;
+  }
+  .card:hover {
+    border-color: #34343a;
+    background-color: #141516;
+  }
+
+  /* Linear Design System - Input */
+  .input {
+    background-color: #0f1011;
+    border: 1px solid #23252a;
+    color: #f7f8f8;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 16px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .input::placeholder {
+    color: #8a8f98;
+  }
+  .input:focus {
+    outline: none;
+    border-color: #5e69d1;
+  }
+
+  /* Linear Design System - Badge */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid;
+    border-radius: 9999px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+  }
+  .badge-default {
+    border-color: #23252a;
+    background-color: #141516;
+    color: #f7f8f8;
+  }
+  .badge-success {
+    background-color: #27a644;
+    color: #ffffff;
+    border-color: #27a644;
+  }
+  .badge-warning {
+    background-color: #141516;
+    color: #f7f8f8;
+    border-color: #23252a;
+  }
+  .badge-destructive {
+    background-color: #141516;
+    color: #f7f8f8;
+    border-color: #23252a;
+  }
+
+  /* Linear Design System - Surfaces */
+  .surface-1 { background-color: #0f1011; }
+  .surface-2 { background-color: #141516; }
+  .surface-3 { background-color: #18191a; }
+  .surface-4 { background-color: #191a1b; }
+
+  /* Linear color classes referenced by pages */
+  .bg-linear-surface1 { background-color: #0f1011; }
+  .bg-linear-surface2 { background-color: #141516; }
+  .bg-linear-surface3 { background-color: #18191a; }
+  .bg-linear-surface4 { background-color: #191a1b; }
+  .bg-linear-canvas { background-color: #010102; }
+  .bg-linear-primary { background-color: #5e6ad2; }
+  .bg-linear-primary-hover { background-color: #828fff; }
+  .bg-linear-primary-focus { background-color: #5e69d1; }
+
+  .text-linear-ink { color: #f7f8f8; }
+  .text-linear-inkMuted { color: #d0d6e0; }
+  .text-linear-inkSubtle { color: #8a8f98; }
+  .text-linear-inkTertiary { color: #62666d; }
+  .text-linear-primary { color: #5e6ad2; }
+  .text-linear-primary-hover { color: #828fff; }
+  .text-linear-success { color: #27a644; }
+
+  .border-linear-hairline { border: 1px solid #23252a; }
+  .border-linear-hairline-strong { border: 1px solid #34343a; }
+  .border-linear-hairlineTertiary { border: 1px solid #3e3e44; }
+}
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+  .font-display { font-family: 'SF Pro Display', 'Inter', system-ui, sans-serif; }
+  .font-mono { font-family: 'JetBrains Mono', 'ui-monospace', monospace; }
+}
