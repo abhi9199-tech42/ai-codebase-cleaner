@@ -109,3 +109,41 @@ def run_sandbox(
         "timed_out": result.timed_out,
         "warning": result.warning,
     }
+
+
+@router.post("/prepare/{project_id}")
+def prepare_sandbox_dependencies(
+    project_id: UUID,
+    api_key: ApiKey,
+    db: Session = Depends(get_db),
+):
+    """Pre-install project dependencies into <project.local_path>/.venv for offline gVisor runs."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    project = (
+        db.query(Project)
+        .filter(Project.public_id == project_id, Project.owner_api_key == api_key)
+        .first()
+    )
+    if project is None or not project.local_path:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    root = Path(project.local_path).resolve()
+    venv_dir = root / ".venv"
+    pip_bin = venv_dir / "bin" / "pip"
+    if not pip_bin.exists():
+        subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True)
+
+    installed = []
+    req_file = root / "requirements.txt"
+    if req_file.is_file():
+        subprocess.run([str(pip_bin), "install", "-r", str(req_file)], cwd=str(root), check=True)
+        installed.append("requirements.txt")
+
+    if (root / "pyproject.toml").is_file() or (root / "setup.py").is_file():
+        subprocess.run([str(pip_bin), "install", "-e", "."], cwd=str(root), check=True)
+        installed.append("editable-package")
+
+    return {"prepared": True, "venv": str(venv_dir), "installed": installed}

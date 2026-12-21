@@ -35,7 +35,7 @@ interface Opportunity {
   classification: string | null;
 }
 
-function mapFinding(f: Finding): Opportunity {
+function mapFinding(f: Finding, fileMap: Map<number, string>): Opportunity {
   const isDeadCode = f.detection_type === 'dead_code';
   const isDeadWait = f.detection_type === 'dead_wait';
   return {
@@ -56,15 +56,23 @@ function mapFinding(f: Finding): Opportunity {
           : 'Approval required',
     icon: isDeadCode ? Zap : isDeadWait ? Clock : AlertCircle,
     lines: f.line_start ? `line ${f.line_start}` : '—',
-    files: f.file_id ? [`file:${f.file_id}`] : ['unknown'],
+    files: f.file_id ? [fileMap.get(f.file_id) || `file:${f.file_id}`] : ['unknown'],
     classification: f.classification,
   };
 }
 
-async function loadFindings(projectId: string): Promise<Finding[]> {
+async function loadFindings(projectId: string): Promise<Opportunity[]> {
   try {
-    const data = await api.getFindings(projectId);
-    return data.findings || data || [];
+    const [data, filesRes] = await Promise.all([
+      api.getFindings(projectId),
+      api.getFiles(projectId).catch(() => ({ files: [] })),
+    ]);
+    const fileMap = new Map<number, string>();
+    for (const f of (filesRes as any).files || []) {
+      if (f.id && f.path) fileMap.set(f.id, f.path);
+    }
+    const findings: Finding[] = data.findings || data || [];
+    return findings.map((f) => mapFinding(f, fileMap));
   } catch {
     return [];
   }
@@ -88,8 +96,8 @@ export default function OptimizationOpportunities() {
         }
         return [];
       })
-      .then((findings) => {
-        setOpportunities(findings.map(mapFinding));
+      .then((opps) => {
+        setOpportunities(opps);
         setLoading(false);
       })
       .catch(() => setLoading(false));
@@ -99,8 +107,8 @@ export default function OptimizationOpportunities() {
     if (!projectId) return;
     try {
       await api.runDetection(projectId);
-      const findings = await loadFindings(projectId);
-      setOpportunities(findings.map(mapFinding));
+      const opps = await loadFindings(projectId);
+      setOpportunities(opps);
       setSelectedId(null);
     } catch (err) {
       alert(`Detection run failed: ${(err as Error).message}`);

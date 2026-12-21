@@ -42,6 +42,24 @@ export const api = {
   }) => request('/projects/import', { method: 'POST', body: JSON.stringify(body) }),
 
   getGraph: (projectId: string) => request(`/graph/projects/${projectId}`),
+  getFiles: (projectId: string) => request(`/projects/${projectId}/files`),
+  getFileContent: (projectId: string, path?: string, fileId?: number) => {
+    const params = new URLSearchParams();
+    if (path) params.set('path', path);
+    if (fileId !== undefined) params.set('file_id', String(fileId));
+    return request(`/projects/${projectId}/file-content?${params.toString()}`) as Promise<{
+      path: string;
+      full_path?: string;
+      content: string;
+    }>;
+  },
+  getEditors: () =>
+    request('/projects/editors') as Promise<{ editors: Array<{ id: string; name: string }> }>,
+  openInEditor: (projectId: string, path: string, editorId: string) =>
+    request('/projects/open-in-editor', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, path, editor_id: editorId }),
+    }),
   reanalyze: (projectId: string) =>
     request(`/analysis/projects/${projectId}/reanalyze`, { method: 'POST' }),
   reanalyzeIncremental: (projectId: string) =>

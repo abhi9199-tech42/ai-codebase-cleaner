@@ -25,6 +25,7 @@ export interface ObsidianGraphProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
   filter?: 'All' | 'Certain' | 'Inferred';
+  onOpenFile?: (filePath: string) => void;
 }
 
 const TYPE_COLORS: Record<string, string> = {
@@ -230,7 +231,7 @@ function matchesFilter(edge: GraphEdge, filter: string): boolean {
   return true;
 }
 
-export default function ObsidianGraph({ nodes, edges, filter = 'All' }: ObsidianGraphProps) {
+export default function ObsidianGraph({ nodes, edges, filter = 'All', onOpenFile }: ObsidianGraphProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<SimNode[]>([]);
@@ -788,6 +789,15 @@ export default function ObsidianGraph({ nodes, edges, filter = 'All' }: Obsidian
                   </div>
                 ))}
             </div>
+          )}
+
+          {(selectedNode.node_type || '').toLowerCase() === 'file' && onOpenFile && (
+            <button
+              onClick={() => onOpenFile((selectedNode as { file_path?: string }).file_path || selectedNode.label)}
+              className="w-full mb-2 px-2.5 py-1.5 rounded bg-linear-primary text-white text-[11px] font-medium hover:opacity-90 transition-opacity"
+            >
+              Open Code
+            </button>
           )}
 
           {selectedConnections.length > 0 && (

@@ -522,12 +522,51 @@ def _candidate_for_dead_wait_finding(source: str, finding: Finding) -> MicroFixC
     raise ValueError("Dead-wait finding has no line information.")
 
 
+def _generic_dead_code_candidate(source: str, finding: Finding) -> MicroFixCandidate:
+    """Brace/line-based dead-code removal fallback for non-Python languages (JS/TS, Go, etc.)."""
+    lines = source.splitlines(keepends=True)
+    start_idx = max(0, (finding.line_start or 1) - 1)
+    if start_idx >= len(lines):
+        raise ValueError("Dead-code finding line_start is out of range.")
+
+    end_idx = (finding.line_end - 1) if finding.line_end and finding.line_end >= (finding.line_start or 1) else start_idx
+    if end_idx == start_idx:
+        depth = 0
+        seen_brace = False
+        for i in range(start_idx, len(lines)):
+            for ch in lines[i]:
+                if ch == "{":
+                    depth += 1
+                    seen_brace = True
+                elif ch == "}":
+                    depth -= 1
+            if seen_brace and depth <= 0:
+                end_idx = i
+                break
+
+    evidence = finding.evidence or {}
+    target_name = evidence.get("name") or evidence.get("qualified_name") or "symbol"
+    return MicroFixCandidate(
+        detection_type="dead_code",
+        line_start=start_idx + 1,
+        line_end=end_idx + 1,
+        description=f"Remove unused symbol '{target_name}' (lines {start_idx + 1}-{end_idx + 1})",
+        replacements=[(start_idx + 1, end_idx + 1, "")],
+        evidence=evidence,
+        static_proof=False,
+        behavioral_uncertainty=15,
+    )
+
+
 def _candidate_for_dead_code_finding(source: str, finding: Finding) -> MicroFixCandidate:
     if finding.confidence == "low":
         raise ValueError(
             "Low-confidence dead-code finding (possible dynamic/reflection reference) is not eligible for automatic removal."
         )
-    tree = ast.parse(source)
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return _generic_dead_code_candidate(source, finding)
     block_map = _parent_block_map(tree)
     evidence = finding.evidence or {}
     target_name = evidence.get("name") or evidence.get("qualified_name") or ""
@@ -632,10 +671,11 @@ def _candidate_change_from_source(
     proposed = _apply_replacements(source, candidate.replacements)
     if proposed == source:
         raise ValueError("Transformation produced no change")
-    try:
-        ast.parse(proposed)
-    except SyntaxError as exc:
-        raise ValueError(f"Generated transformation is not syntactically valid: {exc}") from exc
+    if path.endswith(".py"):
+        try:
+            ast.parse(proposed)
+        except SyntaxError as exc:
+            raise ValueError(f"Generated transformation is not syntactically valid: {exc}") from exc
     return _make_file_change(path, source, proposed)
 
 

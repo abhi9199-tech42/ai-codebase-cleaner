@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Clock, AlertTriangle, CheckCircle, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { CodeViewerModal } from '@/components/ui/code-viewer-modal';
 
 interface Finding {
   id: string | number;
@@ -46,6 +47,23 @@ export default function DeadWaitDetector() {
   const [waits, setWaits] = useState<Finding[]>([]);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
+  const [openFile, setOpenFile] = useState<{ path: string; full_path?: string; content: string } | null>(null);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  const handleOpenFile = async (fileId: number) => {
+    if (!projectId) return;
+    setFileLoading(true);
+    setFileError(null);
+    try {
+      const res = await api.getFileContent(projectId, undefined, fileId);
+      setOpenFile(res);
+    } catch (err) {
+      setFileError((err as Error).message);
+    } finally {
+      setFileLoading(false);
+    }
+  };
 
   useEffect(() => {
     api.getProjects()
@@ -169,11 +187,21 @@ export default function DeadWaitDetector() {
                           {w.explanation}
                         </p>
                       </div>
-                      <div className="text-right">
-                        <span className="text-xs font-mono font-bold text-linear-ink">
-                          {w.estimated_delay_ms ? `${w.estimated_delay_ms}ms` : '—'}
-                        </span>
-                        <p className="text-[9px] text-linear-inkSubtle">estimated</p>
+                      <div className="text-right flex flex-col items-end gap-1.5">
+                        <div>
+                          <span className="text-xs font-mono font-bold text-linear-ink">
+                            {w.estimated_delay_ms ? `${w.estimated_delay_ms}ms` : '—'}
+                          </span>
+                          <p className="text-[9px] text-linear-inkSubtle">estimated</p>
+                        </div>
+                        {w.file_id !== null && (
+                          <button
+                            onClick={() => handleOpenFile(w.file_id!)}
+                            className="px-2 py-1 rounded border border-linear-hairline text-[10px] font-medium text-linear-ink hover:bg-linear-surface2 transition-colors"
+                          >
+                            Open Code
+                          </button>
+                        )}
                       </div>
                     </div>
                     {w.proposed_diff && (
@@ -249,6 +277,18 @@ export default function DeadWaitDetector() {
             </Card>
           </div>
         </>
+      )}
+      {projectId && (
+        <CodeViewerModal
+          projectId={projectId}
+          openFile={openFile}
+          loading={fileLoading}
+          error={fileError}
+          onClose={() => {
+            setOpenFile(null);
+            setFileError(null);
+          }}
+        />
       )}
     </div>
   );

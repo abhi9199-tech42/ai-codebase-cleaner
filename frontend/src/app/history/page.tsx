@@ -15,6 +15,14 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { CodeViewerModal } from '@/components/ui/code-viewer-modal';
+
+function extractDiffFilePath(diff?: string): string | null {
+  if (!diff) return null;
+  const match = diff.match(/^(?:---|\+\+\+)\s+(?:a\/|b\/)?([^\s\t\n]+)/m);
+  if (!match || match[1] === '/dev/null') return null;
+  return match[1];
+}
 
 interface Change {
   id: string;
@@ -161,6 +169,25 @@ export default function ChangeHistory() {
   const [changes, setChanges] = useState<Change[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [bulkValidating, setBulkValidating] = useState(false);
+  const [openProjectId, setOpenProjectId] = useState<string>('');
+  const [openFile, setOpenFile] = useState<{ path: string; full_path?: string; content: string } | null>(null);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  const handleOpenFile = async (projId: string, filePath: string) => {
+    setOpenProjectId(projId);
+    setFileLoading(true);
+    setFileError(null);
+    try {
+      const res = await api.getFileContent(projId, filePath);
+      setOpenFile(res);
+    } catch (err) {
+      setFileError((err as Error).message);
+    } finally {
+      setFileLoading(false);
+    }
+  };
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const refresh = async () => {
@@ -217,6 +244,34 @@ export default function ChangeHistory() {
     }
   };
 
+  const handleValidateAll = async () => {
+    const targets = changes.filter(
+      (c) => c.decision !== 'rejected' && c.status !== 'validated' && c.projectPublicId,
+    );
+    if (targets.length === 0) {
+      alert('No unvalidated patches found.');
+      return;
+    }
+    setBulkValidating(true);
+    let passed = 0;
+    let failed = 0;
+    try {
+      for (const c of targets) {
+        try {
+          const report = await api.runValidation(c.projectPublicId!, c.publicId);
+          if (report.overall_passed) passed += 1;
+          else failed += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      await refresh();
+      alert(`Bulk validation complete: ${passed} passed, ${failed} failed (out of ${targets.length}).`);
+    } finally {
+      setBulkValidating(false);
+    }
+  };
+
   const handleExportReport = () => {
     const blob = new Blob([JSON.stringify({ generated_at: new Date().toISOString(), changes }, null, 2)], {
       type: 'application/json',
@@ -245,6 +300,13 @@ export default function ChangeHistory() {
         <div className="flex gap-2 shrink-0">
           <button onClick={handleRefresh} className="btn-secondary size-sm whitespace-nowrap w-max shrink-0">
             <RefreshCw className="w-4 h-4 mr-1 inline" /> Refresh
+          </button>
+          <button
+            onClick={handleValidateAll}
+            disabled={bulkValidating}
+            className="btn-primary size-sm whitespace-nowrap w-max shrink-0 disabled:opacity-50"
+          >
+            {bulkValidating ? 'Validating All…' : 'Validate All'}
           </button>
           <button onClick={handleExportReport} className="btn-primary size-sm whitespace-nowrap w-max shrink-0">
             <Download className="w-4 h-4 mr-1 inline" /> Export Report
@@ -312,6 +374,14 @@ export default function ChangeHistory() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      {extractDiffFilePath((c as { diff?: string }).diff) && (
+                        <button
+                          onClick={() => handleOpenFile((c as { projectId?: string }).projectId || '', extractDiffFilePath((c as { diff?: string }).diff)!)}
+                          className="px-2.5 py-1.5 rounded-md text-[11px] font-medium border border-linear-hairline text-linear-ink hover:bg-linear-surface2 transition-colors"
+                        >
+                          Open Code
+                        </button>
+                      )}
                       {!c.decision && (
                         <>
                           <button
@@ -333,10 +403,10 @@ export default function ChangeHistory() {
                       {c.decision !== 'rejected' && c.status !== 'validated' && (
                         <button
                           onClick={() => handleValidate(c)}
-                          disabled={busyId === c.publicId}
+                          disabled={busyId === c.publicId || bulkValidating}
                           className="px-2.5 py-1.5 rounded-md text-[11px] font-medium border border-linear-hairline text-linear-ink hover:bg-linear-surface2 transition-colors disabled:opacity-50"
                         >
-                          {busyId === c.publicId ? 'Validating…' : 'Validate'}
+                          {busyId === c.publicId || bulkValidating ? 'Validating…' : 'Validate'}
                         </button>
                       )}
                       <button
@@ -476,6 +546,18 @@ export default function ChangeHistory() {
             </div>
           )}
         </div>
+      )}
+      {openProjectId && (
+        <CodeViewerModal
+          projectId={openProjectId}
+          openFile={openFile}
+          loading={fileLoading}
+          error={fileError}
+          onClose={() => {
+            setOpenFile(null);
+            setFileError(null);
+          }}
+        />
       )}
     </div>
   );
