@@ -63,6 +63,17 @@ npm run lint
 npm run build
 ```
 
+## Real-World Detection Results
+
+Tested on 4 public Python repositories using the `/api/v1/projects/import` + `/api/v1/detection/projects/{project_id}/run` pipeline:
+
+| Repository | Dead Code | Dead Wait | Micro-Fix | Total Findings |
+| --- | ---: | ---: | ---: | ---: |
+| [dynamohuang/amazon-scrapy](https://github.com/dynamohuang/amazon-scrapy) | 20 | 0 | 6 | 26 |
+| [AIFSH/ComfyUI-Hallo](https://github.com/AIFSH/ComfyUI-Hallo) | 19 | 0 | 2 | 21 |
+| [quantrancse/epub-translator](https://github.com/quantrancse/epub-translator) | 0 | 0 | 1 | 1 |
+| [google-research/sparf](https://github.com/google-research/sparf) | 100 | 0 | 124 | 224 |
+
 ## Documentation
 
 - [PRD.md](./PRD.md) — Product Requirements Document
