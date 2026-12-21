@@ -2,6 +2,7 @@
   "name": "ai-codebase-cleaner-desktop",
   "version": "1.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Desktop frontend for AI Codebase Cleaner & Intelligent Architecture Optimizer",
   "scripts": {
     "dev": "next dev",

@@ -81,3 +81,7 @@ Tested on 4 public Python repositories using the `/api/v1/projects/import` + `/a
 - [TEST_PLAN.md](./TEST_PLAN.md) — Test Plan
 - [THREAT-MODEL.md](./THREAT-MODEL.md) — Threat Model & Security Remediation
 - [backend/README.md](./backend/README.md) — Backend-specific setup & configuration
+
+## License
+
+Licensed under the [Apache License, Version 2.0](./LICENSE).
