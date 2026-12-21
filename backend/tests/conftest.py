@@ -22,7 +22,7 @@ os.environ["SNAPSHOTS_DIR"] = f"{_TMP_ROOT}/snapshots"
 os.environ["WORKTREES_DIR"] = f"{_TMP_ROOT}/worktrees"
 os.environ["IMPORT_ROOT"] = "/tmp"
 # API key for auth on /api/v1 data/state routes (router.py requires it).
-os.environ["API_KEY"] = "xnCXCtx4G6pSVHkVEMI2MJzA9PnlYg6b-SxJ_m2fydo"
+os.environ["API_KEY"] = "test-api-key-not-the-leaked-one"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -32,7 +32,7 @@ from app.main import app  # noqa: E402
 
 @pytest.fixture(scope="session")
 def client():
-    _API_KEY = os.environ.get("API_KEY", "xnCXCtx4G6pSVHkVEMI2MJzA9PnlYg6b-SxJ_m2fydo")
+    _API_KEY = os.environ.get("API_KEY", "test-api-key-not-the-leaked-one")
     with TestClient(app, headers={"X-API-Key": _API_KEY}) as test_client:
         yield test_client
 

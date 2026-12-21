@@ -47,7 +47,7 @@ function mapFinding(f: Finding, fileMap: Map<number, string>): Opportunity {
     confidence: f.confidence
       ? f.confidence.charAt(0).toUpperCase() + f.confidence.slice(1)
       : '—',
-    risk: isDeadWait && f.classification === 'provably_dead' ? 'Low' : 'Medium',
+    risk: 'Medium',
     status:
       f.status === 'reported'
         ? 'Ready to apply'
@@ -120,6 +120,10 @@ export default function OptimizationOpportunities() {
     const opp = opportunities.find((o) => o.id === selectedId);
     if (!opp) {
       alert('Select an opportunity first.');
+      return;
+    }
+    if (opp.classification === 'needs_human_review') {
+      alert('Sleep/wait findings need human review and are never auto-removed.');
       return;
     }
     setApplying(true);

@@ -3,8 +3,9 @@
 Two modification modes, both generating complete before/after diffs:
 
 * **Mode A — micro-fix**: unused imports, self-assignments / no-op
-  augmentation, provably unreachable statements, provably dead waits, and
-  statically unreferenced dead functions/classes (from a detection finding).
+  augmentation, provably unreachable statements, and statically
+  unreferenced dead functions/classes (from a detection finding).
+  Sleeps/waits are never auto-removed and always require human review.
 * **Mode B — structural refactor**: extract top-level classes/functions from a
   module into a dedicated module and re-export them from the original module
   (service extraction / dependency restructuring). Mode B always requires
@@ -209,42 +210,6 @@ def _attr_chain(node: ast.AST) -> str:
     return ".".join(parts)
 
 
-def _call_name(node: ast.Call) -> Optional[str]:
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute):
-        return _attr_chain(func)
-    return None
-
-
-_PROTECTIVE_SIGNALS = (
-    "race",
-    "rate",
-    "retry",
-    "backoff",
-    "lock",
-    "flush",
-    "synchron",
-    "hardware",
-    "external",
-    "api",
-    "cooldown",
-)
-
-
-def _sleep_context_is_safe(source: str, lineno: int) -> bool:
-    lines = source.splitlines()
-    start = max(0, lineno - 3)
-    end = min(len(lines), lineno + 2)
-    context = "\n".join(lines[start:end]).lower()
-    if any(signal in context for signal in _PROTECTIVE_SIGNALS):
-        return False
-    if any(keyword in context for keyword in ("if ", "while ", "assert", "wait_for")):
-        return False
-    return True
-
-
 def _same_expr(left: ast.AST, right: ast.AST) -> bool:
     """Compare two expressions ignoring ``Load``/``Store`` context markers."""
     if isinstance(left, ast.Name) and isinstance(right, ast.Name):
@@ -271,13 +236,66 @@ def _used_names(tree: ast.AST) -> set[str]:
     return used
 
 
+def _names_from_annotations(tree: ast.AST) -> set[str]:
+    """Collect identifiers referenced from string annotations.
+
+    String annotations (e.g. ``def f() -> "User"``) are resolved against module
+    globals at runtime by ``typing.get_type_hints`` and frameworks, so an import
+    they reference must never be treated as unused.
+    """
+    names: set[str] = set()
+
+    def _add_strings(node: ast.AST) -> None:
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                names.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", sub.value))
+
+    type_alias = getattr(ast, "TypeAlias", None)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.returns is not None:
+                _add_strings(node.returns)
+            args = node.args
+            annotated = list(args.posonlyargs) + list(args.args) + list(args.kwonlyargs)
+            if args.vararg is not None:
+                annotated.append(args.vararg)
+            if args.kwarg is not None:
+                annotated.append(args.kwarg)
+            for arg in annotated:
+                if arg.annotation is not None:
+                    _add_strings(arg.annotation)
+        elif isinstance(node, ast.AnnAssign) and node.annotation is not None:
+            _add_strings(node.annotation)
+        elif type_alias is not None and isinstance(node, type_alias):
+            _add_strings(node.value)
+    return names
+
+
+def _imports_must_be_kept(stmt: ast.stmt, file_path: Optional[str]) -> bool:
+    """Imports that may be re-exports or have import-time side effects."""
+    if file_path:
+        basename = file_path.replace("\\", "/").rsplit("/", 1)[-1]
+        if basename == "__init__.py":
+            return True
+    if isinstance(stmt, ast.ImportFrom) and stmt.level > 0:
+        # Relative imports are commonly package re-exports; be conservative.
+        return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Mode A candidate discovery (pure)
 # ---------------------------------------------------------------------------
 
 
-def find_micro_fix_candidates(source: str) -> list[MicroFixCandidate]:
-    """Deterministically discover safe, minimal micro-fixes in Python source."""
+def find_micro_fix_candidates(
+    source: str, file_path: Optional[str] = None
+) -> list[MicroFixCandidate]:
+    """Deterministically discover safe, minimal micro-fixes in Python source.
+
+    ``file_path`` provides context (e.g. ``__init__.py`` re-exports) so
+    ambiguous shapes are left for human review instead of being deleted.
+    """
     try:
         tree = ast.parse(source)
     except SyntaxError:
@@ -285,7 +303,7 @@ def find_micro_fix_candidates(source: str) -> list[MicroFixCandidate]:
 
     candidates: list[MicroFixCandidate] = []
     block_map = _parent_block_map(tree)
-    used = _used_names(tree)
+    used = _used_names(tree) | _names_from_annotations(tree)
 
     # 1. Unused module-level imports.
     for stmt in tree.body:
@@ -296,6 +314,8 @@ def find_micro_fix_candidates(source: str) -> list[MicroFixCandidate]:
                 continue
             if any(alias.name == "*" for alias in stmt.names):
                 continue
+        if _imports_must_be_kept(stmt, file_path):
+            continue
         bindings: list[tuple[ast.alias, str]] = []
         for alias in stmt.names:
             if isinstance(stmt, ast.Import):
@@ -303,20 +323,32 @@ def find_micro_fix_candidates(source: str) -> list[MicroFixCandidate]:
             else:
                 binding = alias.asname or alias.name
             bindings.append((alias, binding))
-        unused = [alias for alias, binding in bindings if binding not in used]
-        if not unused:
+
+        removable_unused: list[ast.alias] = []
+        kept_aliases: list[ast.alias] = []
+        for alias, binding in bindings:
+            if binding in used:
+                kept_aliases.append(alias)
+                continue
+            # A plain ``import x.y`` executes the submodule (registration,
+            # patching, etc.); never remove it automatically.
+            if isinstance(stmt, ast.Import) and "." in alias.name:
+                kept_aliases.append(alias)
+                continue
+            removable_unused.append(alias)
+
+        if not removable_unused:
             continue
-        used_aliases = [alias for alias, binding in bindings if binding in used]
-        unused_names = [alias.asname or alias.name for alias in unused]
+        unused_names = [alias.asname or alias.name for alias in removable_unused]
         single_line = stmt.lineno == getattr(stmt, "end_lineno", stmt.lineno)
-        if not used_aliases:
+        if not kept_aliases:
             start_off, end_off = _line_span(source, stmt.lineno, stmt.end_lineno)
             replacement = (start_off, end_off, "")
         elif single_line:
             lines = source.splitlines(keepends=True)
             line = lines[stmt.lineno - 1]
             indent = line[: len(line) - len(line.lstrip(" \t"))]
-            names = ", ".join(_source_segment(source, alias) for alias in used_aliases)
+            names = ", ".join(_source_segment(source, alias) for alias in kept_aliases)
             if isinstance(stmt, ast.Import):
                 new_line = f"{indent}import {names}\n"
             else:
@@ -348,6 +380,10 @@ def find_micro_fix_candidates(source: str) -> list[MicroFixCandidate]:
         if isinstance(node, ast.Assign) and len(node.targets) == 1:
             target = node.targets[0]
             if _same_expr(target, node.value):
+                if not isinstance(target, ast.Name):
+                    # Attribute/subscript self-assignments may invoke a
+                    # property setter or __setattr__/__setitem__; leave alone.
+                    continue
                 info = block_map.get(id(node))
                 if info is None:
                     continue
@@ -376,6 +412,10 @@ def find_micro_fix_candidates(source: str) -> list[MicroFixCandidate]:
                 )
             )
             if is_noop:
+                if not isinstance(node.target, ast.Name):
+                    # No-op augmented attribute/subscript assignment can still
+                    # invoke descriptors or __setattr__/__setitem__.
+                    continue
                 info = block_map.get(id(node))
                 if info is None:
                     continue
@@ -401,6 +441,14 @@ def find_micro_fix_candidates(source: str) -> list[MicroFixCandidate]:
                 unreachable = block[index + 1 :]
                 if not unreachable:
                     break
+                if any(
+                    isinstance(sub, (ast.Yield, ast.YieldFrom))
+                    for unreachable_stmt in unreachable
+                    for sub in ast.walk(unreachable_stmt)
+                ):
+                    # Removing a yield can change whether the function is a
+                    # generator; never auto-delete it.
+                    break
                 first = unreachable[0]
                 last = unreachable[-1]
                 key = (first.lineno, getattr(last, "end_lineno", last.lineno) or last.lineno)
@@ -422,32 +470,6 @@ def find_micro_fix_candidates(source: str) -> list[MicroFixCandidate]:
                 )
                 break
 
-    # 3. Standalone, unconditioned, provably dead waits.
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
-            continue
-        call_name = _call_name(node.value)
-        if call_name not in ("time.sleep", "sleep"):
-            continue
-        if not _sleep_context_is_safe(source, node.lineno):
-            continue
-        info = block_map.get(id(node))
-        if info is None:
-            continue
-        block, _parent, _attr = info
-        candidates.append(
-            MicroFixCandidate(
-                detection_type="dead_wait",
-                line_start=node.lineno,
-                line_end=getattr(node, "end_lineno", node.lineno),
-                description=f"Remove provably dead wait '{call_name}(...)' at line {node.lineno}.",
-                replacements=[_deletion_for_nodes(source, [node], block)],
-                evidence={"call": call_name},
-                static_proof=True,
-                behavioral_uncertainty=8,
-            )
-        )
-
     candidates.sort(key=lambda c: (c.line_start, c.detection_type))
     return candidates
 
@@ -457,8 +479,10 @@ def find_micro_fix_candidates(source: str) -> list[MicroFixCandidate]:
 # ---------------------------------------------------------------------------
 
 
-def _candidate_for_micro_finding(source: str, finding: Finding) -> MicroFixCandidate:
-    candidates = find_micro_fix_candidates(source)
+def _candidate_for_micro_finding(
+    source: str, finding: Finding, file_path: Optional[str] = None
+) -> MicroFixCandidate:
+    candidates = find_micro_fix_candidates(source, file_path=file_path)
     dtype = finding.detection_type
     line = finding.line_start or 0
     for candidate in candidates:
@@ -470,56 +494,6 @@ def _candidate_for_micro_finding(source: str, finding: Finding) -> MicroFixCandi
     raise ValueError(
         f"Finding '{dtype}' at line {line} no longer matches an applicable micro-fix in source."
     )
-
-
-def _candidate_for_dead_wait_finding(source: str, finding: Finding) -> MicroFixCandidate:
-    if finding.classification and finding.classification != "provably_dead":
-        raise ValueError(
-            f"Wait classified '{finding.classification}' is not eligible for automatic removal; "
-            "manual review/approval is required (suspicious/protective waits are never auto-removed)."
-        )
-    if finding.classification is None and finding.confidence != "high":
-        raise ValueError("Wait finding does not have provably-dead evidence.")
-
-    tree = ast.parse(source)
-    block_map = _parent_block_map(tree)
-    target_line = finding.line_start or 0
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Expr)
-            and isinstance(node.value, ast.Call)
-            and _call_name(node.value) in ("time.sleep", "sleep", "asyncio.sleep")
-            and node.lineno <= target_line <= (getattr(node, "end_lineno", node.lineno) or node.lineno)
-        ):
-            info = block_map.get(id(node))
-            if info is None:
-                continue
-            block, _parent, _attr = info
-            return MicroFixCandidate(
-                detection_type="dead_wait",
-                line_start=node.lineno,
-                line_end=getattr(node, "end_lineno", node.lineno),
-                description=finding.explanation
-                or f"Remove provably dead wait at line {node.lineno}.",
-                replacements=[_deletion_for_nodes(source, [node], block)],
-                evidence={"call": _call_name(node.value), "source_finding": str(finding.public_id)},
-                static_proof=True,
-                behavioral_uncertainty=8,
-            )
-    # Fallback: remove the single line when the AST shape differs.
-    if target_line > 0:
-        start_off, end_off = _line_span(source, target_line, finding.line_end or target_line)
-        return MicroFixCandidate(
-            detection_type="dead_wait",
-            line_start=target_line,
-            line_end=finding.line_end or target_line,
-            description=finding.explanation or f"Remove provably dead wait at line {target_line}.",
-            replacements=[(start_off, end_off, "")],
-            evidence={"call": (finding.evidence or {}).get("call"), "source_finding": str(finding.public_id)},
-            static_proof=True,
-            behavioral_uncertainty=8,
-        )
-    raise ValueError("Dead-wait finding has no line information.")
 
 
 def _generic_dead_code_candidate(source: str, finding: Finding) -> MicroFixCandidate:
@@ -711,9 +685,11 @@ def _generate_micro_fix_proposal(
         if finding.detection_type == "dead_code":
             candidate = _candidate_for_dead_code_finding(source, finding)
         elif finding.detection_type == "dead_wait":
-            candidate = _candidate_for_dead_wait_finding(source, finding)
+            raise ValueError(
+                "Wait/sleep findings require human review and are never auto-removed."
+            )
         elif finding.detection_type in ("unused_import", "self_assignment", "unreachable_code"):
-            candidate = _candidate_for_micro_finding(source, finding)
+            candidate = _candidate_for_micro_finding(source, finding, file_path=file_orm.path)
         else:
             raise ValueError(
                 f"Finding type '{finding.detection_type}' has no deterministic Mode A micro-fix."
@@ -746,11 +722,11 @@ def _generate_micro_fix_proposal(
     else:
         ordered = files
 
-    priority = {"unused_import": 0, "self_assignment": 1, "unreachable_code": 2, "dead_wait": 3}
+    priority = {"unused_import": 0, "self_assignment": 1, "unreachable_code": 2}
     found: list[tuple[int, str, File, str, MicroFixCandidate]] = []
     for file_orm in ordered:
         source = _read_project_file(project, file_orm.path)
-        for candidate in find_micro_fix_candidates(source):
+        for candidate in find_micro_fix_candidates(source, file_path=file_orm.path):
             found.append((priority.get(candidate.detection_type, 9), file_orm.path, file_orm, source, candidate))
     if not found:
         raise ValueError(

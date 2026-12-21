@@ -310,10 +310,7 @@ def compute_execution_flexibility(
 # ---------------------------------------------------------- 4. code efficiency
 def _finding_penalty(finding: Finding) -> int:
     if finding.detection_type == "dead_wait":
-        if finding.classification == "protective":
-            return 0
-        if finding.classification == "suspicious":
-            return 5
+        # Sleeps are always reported for human review and never auto-removed.
         return 8
     return _FINDING_PENALTY.get((finding.confidence or "").lower(), 4)
 

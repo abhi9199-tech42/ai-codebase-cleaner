@@ -52,8 +52,7 @@ def get_current_project(project_id: UUID):
     """Dependency factory: fetch a project by public_id and check the caller owns it.
 
     Returns the Project ORM instance. Raises 404 if not found, 403 if not owned.
-    Projects with a NULL owner_api_key are treated as unowned and accessible to
-    any authenticated caller (backward-compat for projects imported before auth).
+    Projects without an owner_api_key are denied access.
     """
 
     def dependency(
@@ -65,7 +64,7 @@ def get_current_project(project_id: UUID):
         project = db.query(Project).filter(Project.public_id == project_id).first()
         if project is None:
             raise HTTPException(status_code=404, detail="Project not found")
-        if project.owner_api_key is not None and project.owner_api_key != api_key:
+        if project.owner_api_key is None or project.owner_api_key != api_key:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Not authorized to access this project",
@@ -81,8 +80,7 @@ def check_project_ownership(
     """Fetch a project by public_id and verify the caller owns it.
 
     Returns the Project ORM instance. Raises 404 if not found, 403 if not owned.
-    Projects with a NULL owner_api_key are treated as unowned and accessible to
-    any authenticated caller (backward-compat for projects imported before auth).
+    Projects without an owner_api_key are denied access.
     """
     from app.models.project import Project
 
@@ -92,12 +90,21 @@ def check_project_ownership(
     # Project owner always has access.
     if project.owner_api_key is not None and project.owner_api_key == api_key:
         return project
+    # Unowned projects are not accessible to any caller.
+    if project.owner_api_key is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Project has no owner; access denied",
+        )
     # Team-restricted project: caller must be a member of the project's team.
     if project.team_id is not None:
         check_team_access(db, project.team_id, api_key)
         return project
-    # No owner and no team -> any authenticated caller (backward compat).
-    return project
+    # Owned by someone else and no team grants access.
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Not authorized to access this project",
+    )
 
 
 def check_team_access(
@@ -141,31 +148,3 @@ def require_team_membership(team_id: int):
         return check_team_access(db, team_id, api_key)
 
     return Depends(dependency)
-
-
-def check_project_team_access(
-    db: Session, project_id: UUID, api_key: str
-):
-    """Fetch a project and enforce project ownership OR team membership.
-
-    Returns the Project. Raises 404 if not found, 403 if neither the project
-    owner nor a member of the project's team. Projects with no team and a NULL
-    owner_api_key remain accessible to any authenticated caller.
-    """
-    from app.models.project import Project
-
-    project = db.query(Project).filter(Project.public_id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    # Project owner always has access.
-    if project.owner_api_key is not None and project.owner_api_key == api_key:
-        return project
-
-    # No team restriction -> any authenticated caller (backward compat).
-    if project.team_id is None:
-        return project
-
-    # Team-restricted: caller must be a member of the project's team.
-    check_team_access(db, project.team_id, api_key)
-    return project

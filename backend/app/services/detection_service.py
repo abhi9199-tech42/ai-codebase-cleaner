@@ -2,17 +2,19 @@
 
 Static reachability analysis assigns confidence levels:
   - High: statically unreachable / unreferenced with no side effects.
-  - Medium: no static callers but possible dynamic references.
+  - Medium: no static callers but possible dynamic references (decorated
+    functions, pytest tests/fixtures, names in string literals, endpoints).
   - Low: reflection / plugin / dynamic registration (report only).
 
-Dead waits: time.sleep / asyncio.sleep patterns classified as
-provably_dead | suspicious | protective (protective never auto-removed).
+Dead waits: time.sleep / asyncio.sleep calls are always reported for
+human review (needs_human_review) and are never auto-removed.
 """
 
 from __future__ import annotations
 
 import ast
 import os
+import re
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -21,14 +23,13 @@ from app.models.file import File
 from app.models.finding import Finding
 from app.models.project import Project
 from app.models.symbol import Symbol
+from app.services.scanner import is_test_file
 
 CONF_HIGH = "high"
 CONF_MEDIUM = "medium"
 CONF_LOW = "low"
 
-CLASS_PROVABLY_DEAD = "provably_dead"
-CLASS_SUSPICIOUS = "suspicious"
-CLASS_PROTECTIVE = "protective"
+CLASS_NEEDS_HUMAN_REVIEW = "needs_human_review"
 
 DEAD_WAIT_CALLS = {"time.sleep", "asyncio.sleep", "sleep"}
 
@@ -75,30 +76,29 @@ def _collect_referenced_names(source: str) -> set[str]:
     return referenced
 
 
-def _classify_wait(source: str, lineno: int, node: ast.Call) -> str:
-    lines = source.splitlines()
-    start = max(0, lineno - 3)
-    end = min(len(lines), lineno + 2)
-    context = "\n".join(lines[start:end]).lower()
+def _collect_string_literal_names(source: str) -> set[str]:
+    """Identifiers that appear inside string literals (dynamic references)."""
+    names: set[str] = set()
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return names
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", node.value))
+    return names
 
-    protective_signals = [
-        "race", "rate", "retry", "backoff", "lock", "flush",
-        "synchron", "hardware", "external", "api", "cooldown",
-    ]
-    if any(sig in context for sig in protective_signals):
-        return CLASS_PROTECTIVE
 
-    func = node.func
-    call_name = None
-    if isinstance(func, ast.Name):
-        call_name = func.id
-    elif isinstance(func, ast.Attribute):
-        call_name = _attr_chain(func)
-
-    if call_name == "time.sleep":
-        has_condition = any(kw in context for kw in ("if ", "while", "assert", "wait_for"))
-        return CLASS_SUSPICIOUS if has_condition else CLASS_PROVABLY_DEAD
-    return CLASS_SUSPICIOUS
+def _is_pytest_test_or_fixture(sym: Symbol, file_path: Optional[str]) -> bool:
+    decorators = sym.decorators or []
+    if any(d.rpartition(".")[2].lower() == "fixture" for d in decorators):
+        return True
+    if file_path and is_test_file(file_path, "python"):
+        if sym.symbol_type == "function" and sym.name.startswith("test"):
+            return True
+        if sym.symbol_type == "class" and sym.name.startswith("Test"):
+            return True
+    return False
 
 
 def detect_dead_code(
@@ -109,17 +109,23 @@ def detect_dead_code(
 ) -> list[Finding]:
     """Static reachability: functions/classes with no callers are dead-code candidates."""
     referenced: set[str] = set()
+    string_literal_names: set[str] = set()
+    files_by_id: dict[int, File] = {}
     for file_id in symbols_by_file:
         file_orm = db.query(File).filter(File.id == file_id).first()
         if file_orm is None:
             continue
+        files_by_id[file_id] = file_orm
         source = _read_source_file(_resolve_abs_path(file_orm, project_local_path))
         referenced |= _collect_referenced_names(source)
+        string_literal_names |= _collect_string_literal_names(source)
 
     entry_points = {"main", "app", "manage", "wsgi", "asgi"}
     findings: list[Finding] = []
 
     for file_id, syms in symbols_by_file.items():
+        file_orm = files_by_id.get(file_id)
+        file_path = file_orm.path if file_orm is not None else None
         for sym in syms:
             if sym.symbol_type not in ("function", "class"):
                 continue
@@ -128,11 +134,22 @@ def detect_dead_code(
             if name in entry_points or name in referenced or qname in referenced:
                 continue  # reachable
 
-            has_reflection_hint = any(h in (sym.decorators or []) for h in ("plugin", "depends"))
+            decorators = sym.decorators or []
+            has_reflection_hint = any(h in decorators for h in ("plugin", "depends"))
+            in_string_literal = name in string_literal_names or (
+                qname is not None and qname in string_literal_names
+            )
             if has_reflection_hint:
                 confidence = CONF_LOW
                 classification = None
-            elif sym.is_api_endpoint:
+            elif (
+                sym.is_api_endpoint
+                or decorators
+                or _is_pytest_test_or_fixture(sym, file_path)
+                or in_string_literal
+            ):
+                # Decorated functions, pytest tests/fixtures and names referenced
+                # from string literals may be invoked dynamically: never high.
                 confidence = CONF_MEDIUM
                 classification = None
             else:
@@ -179,7 +196,7 @@ def detect_dead_waits(
     project: Project,
     project_local_path: Optional[str] = None,
 ) -> list[Finding]:
-    """Detect sleep/wait calls and classify them."""
+    """Detect sleep/wait calls and flag every one for human review."""
     findings: list[Finding] = []
     files = (
         db.query(File)
@@ -209,26 +226,17 @@ def detect_dead_waits(
                 continue
 
             lineno = node.lineno
-            classification = _classify_wait(source, lineno, node)
-            confidence = (
-                CONF_LOW if classification == CLASS_PROTECTIVE else
-                CONF_HIGH if classification == CLASS_PROVABLY_DEAD else CONF_MEDIUM
-            )
+            classification = CLASS_NEEDS_HUMAN_REVIEW
+            confidence = CONF_MEDIUM
             estimated_delay_ms = None
             if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, (int, float)):
                 estimated_delay_ms = int(float(node.args[0].value) * 1000)
-            validation_requirements = (
-                [
-                    "Run relevant test suite in gVisor sandbox",
-                    "Repeat tests for timing-sensitive change (flakiness gate, up to 50x)",
-                    "Developer approval required",
-                ]
-                if classification != CLASS_PROVABLY_DEAD
-                else [
-                    "gVisor sandbox validation (12-step pipeline)",
-                    "Repeated tests (flakiness gate, up to 50x)",
-                ]
-            )
+            validation_requirements = [
+                "Human review required (sleeps are never auto-removed)",
+                "Run relevant test suite in gVisor sandbox",
+                "Repeat tests for timing-sensitive change (flakiness gate, up to 50x)",
+                "Developer approval required",
+            ]
             findings.append(
                 Finding(
                     project_id=project.id,
@@ -238,7 +246,10 @@ def detect_dead_waits(
                     detection_type="dead_wait",
                     confidence=confidence,
                     classification=classification,
-                    explanation=f"Wait call '{call_name}' at line {lineno}; classified {classification}.",
+                    explanation=(
+                        f"Wait call '{call_name}' at line {lineno} needs human review; "
+                        "sleeps are never auto-removed."
+                    ),
                     estimated_delay_ms=estimated_delay_ms,
                     evidence={
                         "call": call_name,
@@ -283,7 +294,7 @@ def detect_micro_fixes(
         source = _read_source_file(abs_path)
         if not source:
             continue
-        for candidate in find_micro_fix_candidates(source):
+        for candidate in find_micro_fix_candidates(source, file_path=file_orm.path):
             if candidate.detection_type not in (
                 "unused_import",
                 "self_assignment",

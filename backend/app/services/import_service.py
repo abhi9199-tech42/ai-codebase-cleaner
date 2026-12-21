@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import socket
 import shutil
 import uuid
 import zipfile
@@ -66,6 +67,57 @@ def _validate_path_within_root(path: str, label: str) -> str:
     return real
 
 
+def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        not ip.is_global
+        or ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    )
+
+
+def _resolve_host_addresses(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Parse an IP literal or resolve a hostname to all its addresses (fail closed)."""
+    try:
+        return [ipaddress.ip_address(host)]
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (socket.gaierror, OSError) as exc:
+        raise ValueError(f"source_url host {host!r} could not be resolved") from exc
+    addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    for info in infos:
+        sockaddr = info[4] if len(info) > 4 else None
+        if not sockaddr:
+            continue
+        try:
+            addresses.append(ipaddress.ip_address(sockaddr[0]))
+        except ValueError:
+            continue
+    if not addresses:
+        raise ValueError(f"source_url host {host!r} could not be resolved")
+    return addresses
+
+
+def _git_clone_env() -> dict[str, str]:
+    """Environment for clone subprocesses: never follow HTTP redirects (SSRF)."""
+    env = dict(os.environ)
+    env["GIT_CONFIG_COUNT"] = "1"
+    env["GIT_CONFIG_KEY_0"] = "http.followRedirects"
+    env["GIT_CONFIG_VALUE_0"] = "false"
+    return env
+
+
+def _clone_repository(source_url: str, project_dir: str) -> None:
+    Repo.clone_from(source_url, project_dir, env=_git_clone_env())
+
+
 def _validate_source_url(source_url: str) -> str:
     """Restrict git source URLs to allow-listed http/https hosts. Rejects
     file://, ext://, and private/loopback/link-local addresses (SSRF).
@@ -92,21 +144,13 @@ def _validate_source_url(source_url: str) -> str:
     if not host:
         raise ValueError("source_url must include a hostname")
     # Reject private / loopback / link-local addresses (SSRF to internal services).
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        ip = None  # hostname, not a literal IP — allow DNS resolution
-    if ip is not None:
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-        ):
-            raise ValueError(
-                f"source_url host {host} is a private/loopback/link-local address"
-            )
+    # Hostnames are resolved first so a public name pointing at a private IP is
+    # rejected before any clone attempt.
+    addresses = _resolve_host_addresses(host)
+    if any(_is_blocked_ip(addr) for addr in addresses):
+        raise ValueError(
+            f"source_url host {host} resolves to a private/loopback/link-local address"
+        )
     return source_url
 
 
@@ -165,7 +209,7 @@ def _import_project_tx(
     # ---- Stage 1: acquire source into an isolated working copy ----
     if source_type in ("git", "github") and source_url:
         source_url = _validate_source_url(source_url)
-        Repo.clone_from(source_url, project_dir)
+        _clone_repository(source_url, project_dir)
     elif source_type == "zip" and zip_file_path and os.path.isfile(zip_file_path):
         zip_file_path = _validate_path_within_root(zip_file_path, "zip_file_path")
         with zipfile.ZipFile(zip_file_path, "r") as zf:

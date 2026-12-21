@@ -484,11 +484,7 @@ export default function Dashboard() {
                         <div className="flex items-center gap-2 mt-2">
                           <Badge
                             variant={
-                              dw.classification === 'Provably dead'
-                                ? 'success'
-                                : dw.classification === 'Suspicious'
-                                  ? 'warning'
-                                  : 'default'
+                              dw.classification === 'Needs Human Review' ? 'warning' : 'default'
                             }
                           >
                             {dw.classification}

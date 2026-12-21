@@ -109,9 +109,9 @@ workspaces, applies the proposed changes only there, and deletes the workspaces 
 ## Phase 3 — AI refactoring
 
 - **Mode A (micro-fix)** deterministic AST transformations: unused imports, self-assignments,
-  provably unreachable statements, provably dead waits (`time.sleep`), and finding-driven dead-code
-  removal. Suspicious/protective waits and low-confidence dead-code findings are rejected for
-  automatic removal.
+  provably unreachable statements, and finding-driven dead-code removal. Sleep/wait calls are
+  always reported as `needs_human_review` and are never auto-removed; low-confidence dead-code
+  findings are also rejected for automatic removal.
 - **Mode B (structural refactor)** extracts top-level classes/functions into a new module and
   re-exports them from the original; always requires explicit developer approval.
 - **Impact report** contains all 9 required elements plus the 5-factor weighted risk score

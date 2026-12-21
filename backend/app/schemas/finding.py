@@ -14,7 +14,7 @@ class FindingOut(BaseModel):
     line_end: Optional[int] = None
     detection_type: str
     confidence: str  # high | medium | low
-    classification: Optional[str] = None  # provably_dead | suspicious | protective
+    classification: Optional[str] = None  # needs_human_review
     explanation: Optional[str] = None
     estimated_delay_ms: Optional[int] = None
     evidence: dict[str, Any] = {}

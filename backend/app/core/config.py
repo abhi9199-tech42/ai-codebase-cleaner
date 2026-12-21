@@ -6,9 +6,22 @@ with SQLite; switch `DATABASE_URL` to a PostgreSQL DSN for production per
 PRD Section 19 / BUILD_PLAN Section 4.
 """
 
+import hashlib
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
+
+# SHA-256 of API keys that were previously shipped in the repository. Values are
+# hashed so the compromised key itself is not repeated in source.
+_REJECTED_API_KEY_SHA256 = frozenset(
+    {"40ba1b0f97661131193fcac514cd96c88a6b0e55055d405ee338e54b751f3925"}
+)
+
+
+def is_rejected_api_key(value: str) -> bool:
+    digest = hashlib.sha256((value or "").strip().encode("utf-8")).hexdigest()
+    return digest in _REJECTED_API_KEY_SHA256
 
 
 class Settings(BaseSettings):
@@ -68,9 +81,20 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:3000"
     # API key required on all /api/v1 data/state routes (Bearer token or X-API-Key header).
     # System routes (GET /api/v1, GET /api/v1/health, /health, /, /docs) stay public.
-    # Set a strong, unpredictable value in production. A dev default is provided so the
-    # backend runs out of the box; change it before any non-localhost deployment.
-    API_KEY: str = "xnCXCtx4G6pSVHkVEMI2MJzA9PnlYg6b-SxJ_m2fydo"
+    # Required with no default: the process fails at startup if API_KEY is unset.
+    API_KEY: str
+
+    @field_validator("API_KEY")
+    @classmethod
+    def _validate_api_key(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not value:
+            raise ValueError("API_KEY must be set to a non-empty value")
+        if is_rejected_api_key(value):
+            raise ValueError(
+                "API_KEY uses a previously leaked value; generate a new key"
+            )
+        return value
 
     class Config:
         env_file = ".env"

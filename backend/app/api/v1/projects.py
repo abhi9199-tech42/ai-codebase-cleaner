@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import ApiKey, check_project_ownership, get_db
+from app.api.deps import ApiKey, check_project_ownership, check_team_access, get_db
 from app.models.project import Project
 from app.schemas.project import (
     ProjectImportRequest,

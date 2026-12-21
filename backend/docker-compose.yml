@@ -4,6 +4,8 @@ services:
     ports:
       - "8000:8000"
     env_file: .env
+    environment:
+      API_KEY: "${API_KEY:?API_KEY must be set}"
     depends_on:
       - postgres
       - redis
@@ -34,6 +36,8 @@ services:
   worker:
     build: .
     env_file: .env
+    environment:
+      API_KEY: "${API_KEY:?API_KEY must be set}"
     depends_on:
       - postgres
       - redis

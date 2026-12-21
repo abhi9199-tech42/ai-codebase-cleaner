@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Clock, AlertTriangle, CheckCircle, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { CodeViewerModal } from '@/components/ui/code-viewer-modal';
@@ -35,7 +35,7 @@ async function loadFindings(projectId: string): Promise<Finding[]> {
 }
 
 function classificationLabel(value: string | null): string {
-  if (!value) return 'Suspicious';
+  if (!value) return 'Needs human review';
   return value
     .split('_')
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
@@ -46,7 +46,6 @@ export default function DeadWaitDetector() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [waits, setWaits] = useState<Finding[]>([]);
   const [loading, setLoading] = useState(true);
-  const [applying, setApplying] = useState(false);
   const [openFile, setOpenFile] = useState<{ path: string; full_path?: string; content: string } | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -93,33 +92,6 @@ export default function DeadWaitDetector() {
     }
   };
 
-  const handleApplySafeRemovals = async () => {
-    if (!projectId) return;
-    const eligible = waits.filter((w) => w.classification === 'provably_dead');
-    if (eligible.length === 0) {
-      alert('No provably-dead waits are eligible for automatic removal. Suspicious and protective waits require manual approval.');
-      return;
-    }
-    setApplying(true);
-    try {
-      for (const w of eligible) {
-        await api.createPatch({
-          project_id: projectId,
-          mode: 'A',
-          finding_id: w.public_id,
-          description: `Remove provably dead wait at file:${w.file_id} line ${w.line_start} (${(w.evidence && w.evidence.call) || 'wait'})`,
-        });
-      }
-      alert(
-        `${eligible.length} patch proposal${eligible.length > 1 ? 's' : ''} created. Review and approve from Change History. Original source is not modified until sandbox validation passes.`,
-      );
-    } catch (err) {
-      alert(`Could not create patch proposals: ${(err as Error).message}`);
-    } finally {
-      setApplying(false);
-    }
-  };
-
   return (
     <div className="space-y-6">
       {!projectId && (
@@ -145,7 +117,7 @@ export default function DeadWaitDetector() {
                 Dead Wait Detector
               </h1>
               <p className="text-linear-inkMuted text-sm">
-                Identifies unnecessary waiting, redundant execution, and no-value statements.
+                Flags sleep and wait calls for human review; nothing is ever auto-removed.
               </p>
             </div>
             <div className="flex gap-2 shrink-0 flex-wrap">
@@ -154,15 +126,6 @@ export default function DeadWaitDetector() {
                 className="btn-secondary size-sm whitespace-nowrap w-max shrink-0"
               >
                 <RefreshCw className="w-4 h-4 mr-1 inline" /> Re-scan
-              </button>
-              <button
-                onClick={handleApplySafeRemovals}
-                disabled={applying}
-                className={`btn-primary size-sm whitespace-nowrap w-max shrink-0 ${
-                  applying ? 'opacity-50 cursor-not-allowed' : ''
-                }`}
-              >
-                {applying ? 'Creating…' : 'Apply Safe Removals'}
               </button>
             </div>
           </div>
@@ -241,19 +204,9 @@ export default function DeadWaitDetector() {
                 <div className="space-y-3">
                   {[
                     {
-                      label: 'Provably dead',
-                      desc: 'Sufficient evidence that wait has no required purpose. Eligible for automatic removal.',
-                      color: 'text-linear-success',
-                    },
-                    {
-                      label: 'Suspicious',
-                      desc: 'Appears unnecessary but purpose cannot be established. Requires approval.',
+                      label: 'Needs human review',
+                      desc: 'Sleeps and waits are never auto-removed. Inspect the call site and decide manually.',
                       color: 'text-linear-inkMuted',
-                    },
-                    {
-                      label: 'Protective',
-                      desc: 'May protect against race conditions or external requirements. Never auto-remove.',
-                      color: 'text-linear-inkSubtle',
                     },
                   ].map((c) => (
                     <div key={c.label} className="flex items-start gap-2">
@@ -268,8 +221,8 @@ export default function DeadWaitDetector() {
                   ))}
                   <div className="pt-3 border-t border-linear-hairline/50">
                     <p className="text-[9px] text-linear-inkSubtle leading-relaxed">
-                      <strong>Flakiness gate:</strong> After removing a wait, tests are repeated up
-                      to 50 times. Any new flakiness rejects the change.
+                      <strong>Human review:</strong> No sleep call is ever removed automatically.
+                      Any manual change still runs the repeated-test flakiness gate up to 50 times.
                     </p>
                   </div>
                 </div>

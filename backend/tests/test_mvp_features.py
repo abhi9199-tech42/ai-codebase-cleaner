@@ -70,11 +70,8 @@ def test_detection_rescan_is_idempotent_and_scoring_uses_evidence(client, make_p
     assert findings["total"] == first["total"]
     dead_waits = [f for f in findings["findings"] if f["detection_type"] == "dead_wait"]
     assert dead_waits, "expected time.sleep dead-wait finding"
-    assert {w["classification"] for w in dead_waits} <= {
-        "provably_dead",
-        "suspicious",
-        "protective",
-    }
+    assert {w["classification"] for w in dead_waits} == {"needs_human_review"}
+    assert all("human review" in w["explanation"].lower() for w in dead_waits)
 
     scored = client.post(
         f"/api/v1/scoring/projects/{project_id}/components/project/{internal_id}",

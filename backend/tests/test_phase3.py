@@ -317,7 +317,7 @@ def test_mode_b_structural_refactor_requires_approval_and_validates(client, make
     assert not (root / "tests").exists()
 
 
-def test_dead_wait_only_provably_dead_is_auto_removable(client, make_project):
+def test_dead_waits_are_never_auto_removable(client, make_project):
     root = make_project(
         {"app/__init__.py": "", "app/waits.py": WAITS_PY, "requirements.txt": ""},
         name="phase3-waits",
@@ -326,32 +326,25 @@ def test_dead_wait_only_provably_dead_is_auto_removable(client, make_project):
     project_id = import_local(client, root, name="phase3-waits")["project_id"]
     client.post(f"/api/v1/detection/projects/{project_id}/run")
     waits = [f for f in _findings(client, project_id) if f["detection_type"] == "dead_wait"]
-    by_class = {w["classification"]: w for w in waits}
-    assert set(by_class) == {"provably_dead", "suspicious", "protective"}
+    assert len(waits) == 3
+    assert {w["classification"] for w in waits} == {"needs_human_review"}
+    assert all(w["confidence"] == "medium" for w in waits)
+    assert all("human review" in w["explanation"].lower() for w in waits)
 
-    for cls in ("suspicious", "protective"):
+    # Every wait finding requires human review; none is eligible for auto-removal.
+    for wait in waits:
         res = client.post(
-            f"/api/v1/patches/?project_id={project_id}&mode=A&finding_id={by_class[cls]['public_id']}"
+            f"/api/v1/patches/?project_id={project_id}&mode=A&finding_id={wait['public_id']}"
         )
         assert res.status_code == 400
-        assert "not eligible" in res.json()["detail"]
+        detail = res.json()["detail"].lower()
+        assert "human review" in detail
+        assert "auto-removed" in detail
 
-    dead = by_class["provably_dead"]
-    created = client.post(
-        f"/api/v1/patches/?project_id={project_id}&mode=A&finding_id={dead['public_id']}"
-    )
-    assert created.status_code == 202, created.text
-    patch = created.json()
-    assert "-    time.sleep(2)" in patch["diff"]
-    assert "def dead_fn" in patch["proposed_implementation"]
-
-    validation = client.post(f"/api/v1/validation/run/{project_id}/{patch['public_id']}").json()
-    assert validation["overall_passed"] is True, validation["report"]
-    assert validation["runtime"] == "gvisor"
-    assert any("timing-sensitive" in s["name"] for s in validation["steps"])
-    repeated = next(s for s in validation["steps"] if "timing-sensitive" in s["name"])
-    assert repeated["passed"] is True
-    assert "Repeated" in repeated["detail"]
+    # Proactive Mode A cannot pick a sleep either: no dead-wait candidate exists.
+    proactive = client.post(f"/api/v1/patches/?project_id={project_id}&mode=A")
+    assert proactive.status_code == 400
+    assert "no eligible mode a micro-fix" in proactive.json()["detail"].lower()
     assert _hashes(root) == original
 
 

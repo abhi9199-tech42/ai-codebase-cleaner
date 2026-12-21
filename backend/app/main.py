@@ -17,12 +17,19 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
-from app.core.config import settings
+from app.core.config import is_rejected_api_key, settings
 from app.db.session import engine, init_db
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Fail closed at startup if the required API key was not configured.
+    if not settings.API_KEY or not settings.API_KEY.strip():
+        raise RuntimeError("API_KEY must be set before starting the API")
+    if is_rejected_api_key(settings.API_KEY):
+        raise RuntimeError(
+            "API_KEY uses a previously leaked value; generate a new key"
+        )
     # Create tables on startup in dev. Run `alembic upgrade head` in production.
     init_db()
     yield

@@ -1,7 +1,7 @@
 """Finding ORM model — dead code, dead waits, unnecessary lines, etc.
 
 PRD Sections 7 & 8: detection categories with confidence levels
-(high/medium/low) and wait classifications (provably_dead/suspicious/protective).
+(high/medium/low); waits are classified needs_human_review and never auto-removed.
 """
 
 from typing import Annotated, Optional
@@ -32,7 +32,7 @@ class Finding(Base, TimestampMixin):
         String(64), nullable=False
     )  # dead_code | unused_import | unused_variable | duplicate_function | redundant_condition | unreachable_code | dead_wait | unnecessary_line | ...
     confidence: Mapped[str] = mapped_column(String(16), nullable=False)  # high | medium | low
-    classification: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)  # provably_dead | suspicious | protective
+    classification: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)  # needs_human_review
 
     explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     estimated_delay_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
