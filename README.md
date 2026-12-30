@@ -1,28 +1,56 @@
 # AI Codebase Cleaner
 
-An AI-assisted codebase analysis, dead-code/dead-wait detection, and sandboxed refactoring platform with an interactive Next.js frontend and a FastAPI backend.
+An AI-assisted codebase analysis, dead-code/dead-wait detection, and sandboxed refactoring platform with an interactive Next.js frontend and a FastAPI + Celery backend.
 
 ## Architecture
 
-- **`backend/`** — FastAPI REST API, SQLAlchemy + Alembic migrations (SQLite for local dev, PostgreSQL for production), Celery + Redis for background tasks, and gVisor (`runsc`) isolated sandbox execution for 12-step patch validation.
-- **`frontend/`** — Next.js 14 (App Router), TypeScript, Tailwind CSS, Framer Motion, and ReactFlow.
+```mermaid
+flowchart LR
+    U["Developer / Browser"] -->|"http://localhost:3000"| FE["Next.js 14 Frontend"]
+    FE -->|"REST API (X-API-Key)"| BE["FastAPI Backend (:8001 / :8000)"]
+    BE -->|"Metadata, Findings, Patches"| DB[("PostgreSQL / SQLite")]
+    BE -->|"Async Tasks"| RD[("Redis")]
+    RD --> WK["Celery Worker"]
+    BE -->|"12-Step Isolated Validation"| SB["gVisor (runsc) Sandbox"]
+    BE -->|"Open in Editor"| ED["Local Code Editor"]
+```
+
+### How It Works
+
+1. **Project Ingestion & Dependency Graph:** Imports a local Python/multi-language repository into isolated storage, parses ASTs, extracts symbols and call/import relationships, and builds an interactive dependency graph (`/graph`) with file search and an in-page code viewer.
+2. **Detection Engine:** Scans for dead code (unused functions, classes, imports, unreachable code), dead waits (`time.sleep` / blocking calls classified as `provably_dead`, `suspicious`, or `protective`), and micro-fix opportunities (`/opportunities`, `/dead-wait`).
+3. **Patch Proposals & Approval Gate:** Generates Mode A (safe micro-fixes) and Mode B (structural refactors) with risk scoring and diff previews. Changes are tracked in Change History (`/history`) with **Approve / Reject**, **Validate**, and **Validate All** actions.
+4. **12-Step gVisor Sandbox Validation:** Applies proposed patches only to a disposable copy inside an offline (`network=none`, rootless `ptrace`) gVisor sandbox, running syntax checks, static analysis, unit/integration tests, build checks, and observable-behavior comparison before any change is accepted.
 
 ### Frontend Routes
 
 | Route | Purpose |
 | --- | --- |
-| `/` | Dashboard overview |
-| `/opportunities` | Refactoring & cleanup opportunities |
+| `/` | Dashboard overview & project import |
+| `/opportunities` | Refactoring & cleanup opportunities (with file paths) |
 | `/dead-wait` | Dead-wait & blocking-call analysis |
-| `/graph` | Interactive dependency & architecture graph |
+| `/graph` | Interactive dependency graph, file search & code viewer |
 | `/impact` | Change impact analysis |
 | `/sandbox` | Isolated sandbox validation status & runner |
-| `/history` | Patch & approval history |
+| `/history` | Patch & approval history, bulk **Validate All** |
 | `/health` | System & service health |
 
 ## Quick Start
 
-### 1. Backend
+### Option A: Docker Compose (Recommended)
+
+Ensure `backend/.env`, `backend/secrets/postgres_password.txt`, and `backend/secrets/redis_password.txt` exist, then run from the repo root:
+
+```bash
+docker compose up --build -d
+```
+
+- **Frontend:** `http://localhost:3000`
+- **Backend API:** `http://localhost:8001/api/v1`
+
+### Option B: Local Development
+
+#### 1. Backend
 
 ```bash
 cd backend
@@ -33,9 +61,7 @@ cp .env.example .env
 uvicorn app.main:app --reload
 ```
 
-> **Note:** `backend/.env` and `backend/secrets/` are gitignored. For Docker Compose with PostgreSQL and Redis, create `backend/secrets/postgres_password.txt` and `backend/secrets/redis_password.txt` before running `docker compose up`.
-
-### 2. Frontend
+#### 2. Frontend
 
 ```bash
 cd frontend
@@ -81,7 +107,3 @@ Tested on 4 public Python repositories using the `/api/v1/projects/import` + `/a
 - [TEST_PLAN.md](./TEST_PLAN.md) — Test Plan
 - [THREAT-MODEL.md](./THREAT-MODEL.md) — Threat Model & Security Remediation
 - [backend/README.md](./backend/README.md) — Backend-specific setup & configuration
-
-## License
-
-Licensed under the [Apache License, Version 2.0](./LICENSE).
